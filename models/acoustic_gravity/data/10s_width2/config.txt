@@ -1,0 +1,44 @@
+simulation:
+  end_time: 10.0
+  grid_elements_x: 60
+  grid_elements_y: 3
+  grid_size_x: 20.0
+  grid_size_y: 1.0
+  grid_offset_x: 0.0
+  grid_offset_y: 0.0
+
+solver:
+  order: 3
+  courant: 0.06
+  timeintegrator: Euler
+
+equation:
+  equation: acoustic
+  scenario: earthquake
+
+output:
+  start: 0.
+  step: 0.5
+  pressure_sensors:
+    enabled: true
+    start: 0.0
+    step: 0.1
+    locations:
+      - [4.0, 0.8]
+      - [13.5, 0.6]
+logging:
+  enabled: false
+  every_n_steps: 100
+
+# bathymetry:
+#   type: points
+#   file: bathymetry_sine.csv
+# #  type: piecewise_linear
+# #  breakpoints: [0, 0, 5, 7.5333333, 10, 12.533333, 15, 17.533333, 20, 20]
+# #  slopes: [-0.0029745891, -0.0029745891, -0.0928881, -0.1375467, -0.021974544, 0.032508919, -0.037484218, 0.0049641244, 0.0049641244]
+# #  offsets: [0.75205134, 0.75205134, 0.7371784, 0.50186188, 0.16258002, 0.10691118, 0.18709984, 0.092139824, 0.10438466]
+
+
+
+exact_source_width: 2 # in length unit 
+actual_sensors: (4,0.8),(13.5,0.6)

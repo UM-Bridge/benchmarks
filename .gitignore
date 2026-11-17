@@ -3,3 +3,5 @@ __pycache__
 .vscode
 tinyDA-acoustic_J.ipynb
 tinyDA-read.ipynb
+*/acoustic_gravity/data/10s/*.png
+*/acoustic_gravity/data/10s_width2/*.png
