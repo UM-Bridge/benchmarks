@@ -5,16 +5,20 @@ Pkg.add(["UMBridge"])
 using UMBridge
 
 # TO EDIT: Path to TerraDG on your machine, script can be executed from anywhere
-TerraDG_path="/home/anne/Desktop/TerraDG.jl"
+TerraDG_path = "C:/Users/laura/Desktop/work/codes/repositories/TerraDG.jl"
 
 Pkg.develop(path=TerraDG_path) # here an absolute path to the TerraDG installation, you can run the file from anywhere
 using TerraDG
 
 const CONFIG_FILE = TerraDG_path * "/src/earthquake.yaml"
 const _base_config = TerraDG.Configuration(CONFIG_FILE)
-const N_OUTPUT_STEPS = floor(Int, (_base_config.end_time - _base_config.pressure_sensors_start) / _base_config.pressure_sensors_step) + 1
+# End time from the request config ("end_time"), default: end_time in earthquake.yaml
+get_end_time(config) = Float64(get(config, "end_time", _base_config.end_time))
 
-function run_simulation(theta, sensor_locations)
+# Number of pressure sensor output steps up to the requested end time
+n_output_steps(config) = floor(Int, (get_end_time(config) - _base_config.pressure_sensors_start) / _base_config.pressure_sensors_step) + 1
+
+function run_simulation(theta, sensor_locations, bathymetry=nothing, end_time=_base_config.end_time)
     println("Julia threads available: ", Threads.nthreads())
     workdir = mktempdir()
 
@@ -36,6 +40,9 @@ function run_simulation(theta, sensor_locations)
     println(output_prefix)
     overrides = Dict(
         "level_set_filename" => levelset_path,
+        "simulation" => Dict(
+            "end_time" => end_time
+        ),
         "output" => Dict(
             "pressure_sensors" => Dict(
                 "locations" => sensor_locations
@@ -78,21 +85,26 @@ end
 
 
 function get_bathymetry(config)
-    haskey(config, "bathymetry_file") || return nothing
+    if !haskey(config, "bathymetry_file")
+        return Dict("type" => "flat")   # default: flat seabed
+    end
     file = abspath(TerraDG_path, config["bathymetry_file"])
     isfile(file) || error("Bathymetry file not found: $(file)")
     if endswith(file, ".csv")
         return Dict("type" => "points", "file" => file)
     end
-    return Dict("file" => file)
+    # yaml file: set its type explicitly, otherwise the "type" from
+    # earthquake.yaml takes precedence when the configs are merged
+    fromfile = TerraDG.YAML.load_file(file)
+    return Dict("type" => get(fromfile, "type", "piecewise_linear"), "file" => file)
 end
 
 
 model = UMBridge.Model(
     name = "forward",
     inputSizes = [_base_config.grid_elements[1]],
-    outputSizes = (config) -> [length(get_sensor_locations(config)) * N_OUTPUT_STEPS],
-    evaluate = (input, config) -> [run_simulation(input[1], get_sensor_locations(config))]
+    outputSizes = (config) -> [length(get_sensor_locations(config)) * n_output_steps(config)],
+    evaluate = (input, config) -> [run_simulation(input[1], get_sensor_locations(config), get_bathymetry(config), get_end_time(config))]
 )
 
 UMBridge.serve_models([model], 4242)
