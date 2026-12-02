@@ -1,15 +1,17 @@
 import numpy as np
 from scipy.stats import multivariate_normal
 from scipy.spatial.distance import cdist
-from scipy.signal import hilbert
+# from scipy.signal import hilbert
 
 import tinyDA as tda
 import umbridge
 
+import likelihoods as like
+
 # Set domain size and simulation time: this info is shared between the forward and parameter models 
 Lx = 20
 Lz = 1 
-TEnd = 10 
+TEnd = 15
 H = 1.5
 
 # Each element of the list "captors" is a tuple of (x,z) coordinates. 
@@ -27,7 +29,9 @@ print("Number of pressure sensors:", n_sensors)
 umbridge_model = umbridge.HTTPModel('http://localhost:4242', "forward")
 
 # wrap the UM-Bridge model in the tinyDA UM-Bridge interface.
-config={"captors":sensors}
+# config={"captors":sensors}
+# my_model = tda.UmBridgeModel(umbridge_model, umbridge_config=config)
+config={"captors":sensors, "end_time":TEnd}
 my_model = tda.UmBridgeModel(umbridge_model, umbridge_config=config)
 
 # For now the DG file does not use the arg config 
@@ -79,92 +83,18 @@ mean = np.zeros(nx)
 my_prior = multivariate_normal(mean=mean, cov=cov)
 
 
-# Set up log-likelihood 
-def sigma_linear(v, b):
-    return v + b
-
-def sigma_signsensitive(v, b):
-    pos = v >= 0
-    raw = np.empty_like(v)
-    raw[pos] = v[pos] + 1.0 / b
-    raw[~pos] = (1.0 / b) * np.exp(b * v[~pos])
-    return raw
-
-def sigma_softplus(v, b):
-    return np.logaddexp(0.0, b * v)
-
-def sigma_envelope_exp(v, b):
-    env = np.abs(hilbert(v))
-    return np.exp(b * env)
-
-class WassersteinLoglike:
-    """Wasserstein log-likelihood.
-    `sigma` is a scaling function"""
-
-    def __init__(self, data, sigma, lam=1.0, b=1.0, n_quantiles=200):
-        self.data = np.asarray(data, dtype=float).ravel()
-        self.sigma = sigma
-        self.lam = lam
-        self.b = b
-        self.n_quantiles = n_quantiles
-
-    def _density(self, x):
-        raw = self.sigma(x, self.b)
-        return raw / raw.sum()
-
-    def _quantile_function(self, density):
-        cdf = np.cumsum(density); cdf = cdf / cdf[-1]
-        t = np.arange(len(density), dtype=float)
-        u = (np.arange(self.n_quantiles) + 0.5) / self.n_quantiles
-        return np.interp(u, cdf, t)
-
-    def loglike(self, x):
-        x = np.asarray(x, dtype=float).ravel()
-        p, q = self._density(x), self._density(self.data)
-        Fx, Fd = self._quantile_function(p), self._quantile_function(q)
-        return -self.lam * np.sum((Fx - Fd) ** 2) / self.n_quantiles
-
-class MultiSensorLoglike:
-    """likelihoods: a list of length n_sensors likelihoods, each already
-    constructed with its own sensor's reference data."""
-    def __init__(self, likelihoods, n_sensors):
-        self.likelihoods = likelihoods
-        self.n_sensors = n_sensors
-
-    def loglike(self, x):
-        x = np.asarray(x, dtype=float).ravel()   # <- use the argument, not a stored copy
-        return sum(like.loglike(x[i::self.n_sensors]) for i, like in enumerate(self.likelihoods))
-    
-
-    
-# Test for Gaussian log like
-sigma = 2.0
-cov_likelihood = sigma**2*np.eye(d_true.shape[0])
-my_loglike_gaussian = tda.GaussianLogLike(d_true, cov_likelihood)
-
-# Test for Wasserstain based log like
-# TODO move implementation into tinyDA
-lam = sigma_noise * sigma_noise
-my_loglike = MultiSensorLoglike(likelihoods=[
-    WassersteinLoglike(d_true[0::n_sensors], sigma_signsensitive, lam=lam, b=100.0),
-    WassersteinLoglike(d_true[1::n_sensors], sigma_signsensitive, lam=0.001, b=1.0),
+# hilbert envelop scaling 
+my_loglike_envelope = like.MultiSensorLoglike(likelihoods=[
+    like.WassersteinLoglike(d_true[0::n_sensors], like.sigma_envelope_exp, lam=1, b=10, n_quantiles=len(d_true[0::n_sensors])),   
+    like.WassersteinLoglike(d_true[1::n_sensors], like.sigma_envelope_exp, lam=1, b=5.2, n_quantiles=len(d_true[1::n_sensors])),    
 ], n_sensors=n_sensors)
 
-my_loglike_linear = MultiSensorLoglike(likelihoods=[
-    WassersteinLoglike(d_true[0::n_sensors], sigma_linear, lam=lam, b=0.1),
-    WassersteinLoglike(d_true[1::n_sensors], sigma_linear, lam=lam, b=1.1),
-], n_sensors=n_sensors)
-
-my_loglike_envelope = MultiSensorLoglike(likelihoods=[
-    WassersteinLoglike(d_true[0::n_sensors], sigma_envelope_exp, lam=lam, b=15.0),
-    WassersteinLoglike(d_true[1::n_sensors], sigma_envelope_exp, lam=lam, b=5.0),
-], n_sensors=n_sensors)
 
 def levelset_model(parameters):
     levelset_params = restriction(parameters)
     return my_model(levelset_params)
 
-my_posterior = tda.Posterior(my_prior, my_loglike, levelset_model)
+my_posterior = tda.Posterior(my_prior, my_loglike_envelope, levelset_model)
 
 # Custom Crank-Nicolson with cutoff and levelset
 class CrankNicolson(tda.CrankNicolson):
